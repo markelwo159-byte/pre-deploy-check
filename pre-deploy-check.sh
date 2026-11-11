@@ -198,6 +198,16 @@ if ls "$PROJECT"/playwright.config.* >/dev/null 2>&1; then
   else
     record WARN e2e "playwright.config found but Playwright not installed (npm i -D @playwright/test)"
   fi
+elif ls "$PROJECT"/tests/e2e/*.sh >/dev/null 2>&1; then
+  # plain scripts that drive a real browser; each must exit 0 to pass
+  for t in "$PROJECT"/tests/e2e/*.sh; do
+    [ -x "$t" ] || continue
+    if (cd "$PROJECT" && "$t" >"$TMP/e2e" 2>&1); then
+      record PASS e2e "$(basename "$t"): $(tail -1 "$TMP/e2e")"
+    else
+      record FAIL e2e "$(basename "$t"): $(tail -1 "$TMP/e2e")"
+    fi
+  done
 elif [ -d "$PROJECT/tests/e2e" ] && have python3 && python3 -c "import pytest" 2>/dev/null; then
   if (cd "$PROJECT" && python3 -m pytest -q tests/e2e >"$TMP/e2e" 2>&1); then
     record PASS e2e "pytest e2e: $(tail -1 "$TMP/e2e")"
