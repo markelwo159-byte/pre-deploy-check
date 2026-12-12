@@ -7,7 +7,7 @@ description: Mark's one all-inclusive website security and test check, run on fi
 
 A finished change is not done until it passes this check. The order matters: security scan, code checks, visitor privacy, dependencies, unit and integration tests, end-to-end tests, speed test, the 12-attack pass, then (only with Mark's OK) the deep audit, then deploy.
 
-Mark's rule (12/12): this is the ONE security check for every site. New security lessons go into this file, not a new skill. Run the full check once, when the work is finished, not after every small change (the deep audit costs a lot of tokens).
+Mark's rule (12/12): this is the ONE security check for every site. New security lessons and new security skills Mark finds go into this file or `references/`, not a separate skill. Run the full check once, when the work is finished, not after every small change (the deep audit costs a lot of tokens).
 
 ## 1. Run the automated check
 
@@ -50,6 +50,12 @@ Go through every changed file and check each item. Report findings with file and
 10. **Prompt-inject your AI**: model output is treated as untrusted; the model cannot reach secrets, other users' data or actions the user couldn't do; system instructions aren't the only guard.
 11. **Script in your username**: every user-typed value shown on a page is escaped (try `<img src=x onerror=alert(1)>` as a name); no raw innerHTML with outside data.
 12. **Upload a non-photo**: uploads are checked by content, not file name; size-capped; stored off the main domain or served with safe headers; never run or rendered as HTML/SVG.
+
+**Reference guides bundled with this check** (third-party, MIT, copied unchanged 12/12; read the part that fits the code):
+- `references/paranoid/` (kulchankas/paranoid): the live attack pass. `commands/hack-me.md` is the procedure: attack the app on localhost or a test copy Mark names, say the scope back and wait for his go, harmless proofs only, fix, then re-run the same attack. `skills/paranoid/GUIDE.md` + `references/vibe-top-10.md` + `checklists/pre-commit.md` for the code review side.
+- `references/vibe-security/` (raroque/vibe-security-skill): Supabase/Firebase rules, payments and webhooks, rate limits, secrets, AI integration, mobile. Start at `GUIDE.md`.
+- `references/owasp-security/` (agamm/claude-code-owasp): full OWASP Top 10 + LLM Top 10 review checklist (`reference/review-checklist.md`) and per-language notes.
+- None of these cover items 5 (negative/odd quantities) and 6 (faked success page) well: always test those two by hand.
 
 A static site with no server still gets this pass: mark each item "not applicable (no server)" or check it, and list which ones a real backend will need before going live.
 
