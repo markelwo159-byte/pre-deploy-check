@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-deploy-check: a security and test check to run on finished code before it is deployed.
+# pre-deploy-check: the security, privacy, accessibility and enterprise-readiness gate run on finished code before it goes live.
 # Pipeline: secrets -> static -> visitor privacy -> dependencies -> tests -> code/CI hardening -> speed -> live hardening (headers, cookies, exposed files, CORS, email SPF/DMARC, subdomain takeover) -> unit/integration -> end-to-end -> performance -> deploy.
 #
 # Usage:
