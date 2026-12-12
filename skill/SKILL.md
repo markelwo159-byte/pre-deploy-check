@@ -1,6 +1,6 @@
 ---
 name: pre-deploy-check
-description: Mark's one all-inclusive website security and test check, run on finished code before it goes live. Covers the automated scan (secrets, risky code, visitor privacy such as Google Fonts IP leaks, dependencies, tests, speed), the 12 common attacks on vibe-coded apps, and an optional deep Cloudflare security-audit. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "ship-check", "security scan", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
+description: Mark's one all-inclusive website security and test check, run on finished code before it goes live. Covers the automated scan (secrets, risky code, visitor privacy such as Google Fonts IP leaks, dependencies, tests, speed), the 12 common attacks on vibe-coded apps, ADA, enterprise readiness (RBAC, immutable audit logs, tenant isolation), and an optional deep Cloudflare security-audit. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "enterprise ready", "security review", "ship-check", "security scan", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
 ---
 
 # Pre-deploy security & test check
@@ -83,6 +83,10 @@ python3 ~/Documents/anti-lawsuit-storefront/audit/a11y_scan.py <profile.json>   
 python3 ~/Documents/anti-lawsuit-storefront/audit/a11y_scan.py <profile.json> --quick  # while building
 ```
 WCAG 2.2 AA via axe-core, reflow, text spacing, full keyboard walk, pop-ups, blind users (spoken names, landmarks, a saved transcript of what a screen reader says) and read aloud (language, sale prices, reading order). Every FAIL blocks the deploy. Read one screen-reader transcript out loud before saying a site is done. Read-only: it never orders or submits.
+
+## 2c. Enterprise readiness: before pitching to any business customer
+
+Security review kills deals over three things that can't be added later: **granular role-based access control**, **immutable SOC 2 grade audit logs**, and **tenant data isolation in the infrastructure** (not just app logic). Read `references/enterprise-readiness.md` and grade each one PASS / PARTIAL / MISSING with where it's enforced. For a demo or prototype, list what the real version must have so it's built in from day one (the casting portal is one: its real version serves many casting houses).
 
 ## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 
