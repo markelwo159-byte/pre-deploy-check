@@ -13,19 +13,21 @@ PROJECT=""
 URL=""
 PERF_MAX="2.0"
 REPORT=""
+ZAP=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --url) URL="${2:-}"; shift 2 ;;
     --perf-max) PERF_MAX="${2:-2.0}"; shift 2 ;;
     --report) REPORT="${2:-}"; shift 2 ;;
+    --zap) ZAP=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) PROJECT="$1"; shift ;;
   esac
 done
 
 if [ -z "$PROJECT" ] || [ ! -d "$PROJECT" ]; then
-  echo "usage: $0 <project-dir> [--url URL] [--perf-max SECONDS] [--report FILE]" >&2
+  echo "usage: $0 <project-dir> [--url URL] [--zap] [--perf-max SECONDS] [--report FILE]" >&2
   exit 2
 fi
 PROJECT="$(cd "$PROJECT" && pwd)"
@@ -123,6 +125,30 @@ if [ -s "$TMP/risky" ]; then
   record WARN risky-code "$(wc -l < "$TMP/risky" | tr -d ' ') risky pattern(s) to review (eval, innerHTML, shell=True, verify=False...): $(head -2 "$TMP/risky" | sed "s|$PROJECT/||" | cut -c1-100 | tr '\n' ';')"
 else
   record PASS risky-code "no eval/innerHTML/shell=True/verify=False patterns"
+fi
+
+# 2a. Semgrep code rules (OWASP Top 10, security audit, JavaScript, secrets). Rules download from the Semgrep
+# registry; --metrics=off means nothing about the code is sent. ERROR findings block the deploy.
+if have semgrep; then
+  ( cd "$PROJECT" && semgrep scan --metrics=off --quiet --json --timeout 60 \
+      --config p/owasp-top-ten --config p/security-audit --config p/javascript --config p/typescript --config p/python --config p/secrets \
+      --exclude vendor --exclude node_modules --exclude dist --exclude build --exclude tests --exclude test --exclude '*.min.js' --exclude '*.md' --exclude references . ) > "$TMP/semgrep.json" 2>"$TMP/semgrep.err"
+  if [ -s "$TMP/semgrep.json" ] && have python3; then
+    python3 -I -c '
+import json,sys
+d=json.load(open(sys.argv[1])); r=d.get("results",[])
+err=[x for x in r if x["extra"].get("severity")=="ERROR"]; warn=[x for x in r if x["extra"].get("severity")!="ERROR"]
+f=lambda l:"; ".join(sorted({x["path"]+":"+str(x["start"]["line"])+" "+x["check_id"].split(".")[-1] for x in l})[:3])
+print(len(err), len(warn), len(d.get("paths",{}).get("scanned",[])), f(err), f(warn), sep="|")' "$TMP/semgrep.json" > "$TMP/sg" 2>/dev/null
+    IFS='|' read -r sg_e sg_w sg_n sg_ed sg_wd < "$TMP/sg"
+    if [ "${sg_e:-0}" -gt 0 ]; then record FAIL semgrep "$sg_e serious finding(s): $sg_ed"; fi
+    if [ "${sg_w:-0}" -gt 0 ]; then record WARN semgrep "$sg_w finding(s) to review: $sg_wd"; fi
+    [ "${sg_e:-0}" = 0 ] && [ "${sg_w:-0}" = 0 ] && record PASS semgrep "no findings in ${sg_n:-0} files (OWASP Top 10, security audit, JS/TS/Python, secrets rules)"
+  else
+    record SKIP semgrep "semgrep could not run (offline? rules download from semgrep.dev): $(tail -1 "$TMP/semgrep.err" | cut -c1-80)"
+  fi
+else
+  record SKIP semgrep "semgrep not installed (brew install semgrep)"
 fi
 
 # 2b. Visitor privacy -----------------------------------------------------------
@@ -285,6 +311,29 @@ if grep -qE 'pages (deploy|project)|wrangler.*pages' "$PROJECT"/*.sh "$PROJECT"/
   if [ ! -f "$PROJECT/_headers" ] && [ ! -f "$PROJECT/public/_headers" ]; then record WARN pages-headers "Cloudflare Pages site with no _headers file: security headers (CSP, HSTS, frame-ancestors) aren't set"; fi
 fi
 
+# 6c. Backup and recovery (references/backup-and-recovery.md)
+if git -C "$PROJECT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [ -z "$(git -C "$PROJECT" remote)" ]; then record WARN backup-code "no git remote: the code exists only on this Mac"
+  else
+    ahead=$(git -C "$PROJECT" rev-list --count '@{u}..HEAD' 2>/dev/null || echo "?")
+    dirty=$(git -C "$PROJECT" status --porcelain 2>/dev/null | grep -vc '^??' || true)
+    if [ "$ahead" = "?" ]; then record WARN backup-code "branch has no upstream on the remote: push it"
+    elif [ "$ahead" -gt 0 ] || [ "$dirty" -gt 0 ]; then record WARN backup-code "$ahead commit(s) not pushed, $dirty changed file(s) not committed"
+    else record PASS backup-code "all work committed and pushed"; fi
+  fi
+fi
+if [ -s "$TMP/text_files" ]; then
+  envs=$(grep -E '\.(js|ts|mjs|cjs|py|jsx|tsx)$' "$TMP/text_files" | grep -vE '/(tests?|vendor|node_modules)/' | tr '\n' '\0' | xargs -0 grep -EhoI "process\.env\.[A-Z_][A-Z0-9_]+|os\.environ(\.get)?\[?\(?['\"][A-Z_][A-Z0-9_]+|env\.[A-Z][A-Z0-9_]{3,}" 2>/dev/null | sed -E "s/.*[.'\"\[(]([A-Z][A-Z0-9_]+).*/\1/" | sort -u | grep -E 'KEY|TOKEN|SECRET|PASS|DSN|URL|ACCOUNT|CLIENT|_ID$' | head -20)
+  if [ -n "$envs" ] && ! ls "$PROJECT"/.env.example "$PROJECT"/.env.sample "$PROJECT"/.dev.vars.example >/dev/null 2>&1; then
+    record WARN backup-env "code reads $(echo "$envs" | wc -l | tr -d ' ') secret name(s) ($(echo $envs | cut -c1-80)) but there's no .env.example listing them, so the app can't be rebuilt from the repo"
+  fi
+  if grep -E '\.(js|ts|mjs|py|sql|prisma|toml|jsonc?)$' "$TMP/text_files" | tr '\n' '\0' | xargs -0 grep -qEiI "d1_databases|env\.DB\b|r2_buckets|createClient\(|supabase|prisma|pg\.Pool|new Pool\(|mongoose|sqlite3|DATABASE_URL|kv_namespaces" 2>/dev/null; then
+    if ! ls "$PROJECT"/RECOVERY.md >/dev/null 2>&1 && ! grep -qiE '^#+ .*(recovery|backup)' "$PROJECT"/README.md 2>/dev/null; then
+      record WARN backup-data "stores data (database/KV/files) but has no RECOVERY.md: write down backups and test one restore (references/backup-and-recovery.md)"
+    else record PASS backup-data "recovery plan written"; fi
+  fi
+fi
+
 # 6. Performance ----------------------------------------------------------------
 if [ -n "$URL" ]; then
   if have curl; then
@@ -375,6 +424,15 @@ if [ -n "$URL" ] && have curl; then
     done
     [ -n "$dang" ] && record FAIL subdomain-takeover "subdomains pointing at hosting that may be gone (someone could claim it):$dang" || record PASS subdomain-takeover "no dangling CNAMEs on common subdomains"
   fi
+fi
+
+# 8. OWASP ZAP passive scan of the live site (--url --zap): crawls and inspects responses, sends no attacks.
+# For an attacking (active) scan use ./zap-scan.sh <local-or-staging-url> --active.
+if [ -n "$URL" ] && [ "$ZAP" = 1 ]; then
+  zout=$("$(dirname "$0")/zap-scan.sh" "$URL" --minutes 2 --out "$TMP/zap" 2>&1); zc=$?
+  zline=$(printf '%s\n' "$zout" | grep -E '^(FAIL|WARN|PASS|SKIP) +zap ' | tail -1)
+  zdet=$(printf '%s\n' "$zout" | grep -E 'zap-(high|medium)' | sed -E 's/^[A-Z]+ +zap-[a-z]+ +//' | tr '\n' ' ' | cut -c1-200)
+  case "$zline" in FAIL*) record FAIL zap "high-risk findings: $zdet";; WARN*) record WARN zap "medium findings: $zdet";; PASS*) record PASS zap "no medium or high findings";; *) record SKIP zap "$(printf '%s' "$zout" | tail -1 | cut -c1-120)";; esac
 fi
 
 # Report --------------------------------------------------------------------------

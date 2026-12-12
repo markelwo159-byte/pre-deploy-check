@@ -18,14 +18,36 @@ secrets → code checks → visitor privacy → dependencies → tests → code 
 | Area | Checks |
 | --- | --- |
 | Secrets | API keys, tokens and private keys in any file (AWS, Anthropic, OpenAI, GitHub, Slack, Google, Shopify, generic); committed `.env` files; secrets anywhere in git history if `gitleaks` is installed |
-| Code | Python compiles, JavaScript parses; risky calls (`eval`, `innerHTML =`, `shell=True`, `verify=False`); fallback secrets and checks that default to off; security tokens made with `Math.random` |
+| Code | Python compiles, JavaScript parses; [Semgrep](https://semgrep.dev) with the OWASP Top 10, security-audit, JavaScript/TypeScript/Python and secrets rule packs (serious findings block); risky calls (`eval`, `innerHTML =`, `shell=True`, `verify=False`); fallback secrets and checks that default to off; security tokens made with `Math.random` |
 | Visitor privacy | **Fails** on Google Fonts, Typekit or Font Awesome requests (a German court fined a site over Google Fonts in 2022: LG München, 3 O 17493/20); warns on CDNs, analytics and embeds that see visitor IPs |
 | Dependencies & CI | `npm audit` / `pip-audit`, unpinned versions, packages that run install scripts; GitHub Actions not pinned to a commit, `pull_request_target`, untrusted text inside `run:` steps (`zizmor` too, if installed) |
 | Tests | Runs the unit, integration and browser tests it finds, and says so when a project has none |
 | Speed | Loads the live page five times; fails over the limit (2 s by default) |
-| Live site (`--url`) | Security headers and CSP strength, cookie flags, http → https, mixed content, publicly downloadable `.git` / `.env` / config / source maps, CORS that lets any site read logged-in responses, `security.txt`, email SPF and DMARC, subdomains pointing at hosting that no longer exists |
+| Backup & recovery | Work committed and pushed (nothing only on one laptop); `.env.example` lists the secrets the app needs; a `RECOVERY.md` for anything that stores data |
+| Live site (`--url`) | Security headers and CSP strength, cookie flags, http → https, mixed content, publicly downloadable `.git` / `.env` / config / source maps, CORS that lets any site read logged-in responses, `security.txt`, email SPF and DMARC, subdomains pointing at hosting that no longer exists; with `--zap`, an [OWASP ZAP](https://www.zaproxy.org) passive scan |
 
 Shopify stores set most headers themselves, so header gaps there are reported as warnings, not failures.
+
+## Recommended tools (free, open source)
+
+The script runs without them and says SKIP, but install these two to get the full gate:
+
+**[Semgrep](https://semgrep.dev)** reads the code for injection, XSS, unsafe crypto, hard-coded secrets and a few thousand other patterns.
+```bash
+brew install semgrep          # or: pipx install semgrep
+```
+The script runs it with `--metrics=off`; the rule packs download from the Semgrep registry, and no code leaves your machine. Serious (ERROR) findings block the deploy.
+
+**[OWASP ZAP](https://www.zaproxy.org)** tests the running site from the outside the way an attacker's tools would.
+```bash
+brew install --cask zap       # macOS; Linux/Windows installers at zaproxy.org/download
+./zap-scan.sh https://your-live-site.example                    # passive: crawls and inspects, sends no attacks; fine on a live site
+./zap-scan.sh http://localhost:3000 --active                    # active: real attack payloads; local or staging only
+./pre-deploy-check.sh path/to/project --url https://your-site.example --zap
+```
+`zap-scan.sh` uses ZAP's Automation Framework (no Docker), writes an HTML and a JSON report, fails on any High finding, and refuses an active scan of anything that isn't localhost or a `.test` host unless you set `ZAP_ALLOW_ACTIVE=<host>` for a staging site you own. Only scan sites you own or have written permission to test. If ZAP isn't in `/Applications`, point `ZAP_HOME` at its `Contents/Java` folder.
+
+Optional extras the script picks up when installed: [gitleaks](https://github.com/gitleaks/gitleaks) (secrets anywhere in git history) and [zizmor](https://github.com/zizmorcore/zizmor) (GitHub Actions security).
 
 ## Enterprise readiness
 
@@ -44,6 +66,7 @@ Security review at a business customer kills deals over three things that are ve
 - **Accessibility (ADA)**: WCAG 2.2 AA with axe-core at desktop, tablet and phone size, reflow at 320 px, text spacing, a full keyboard walk, and a screen-reader pass that saves a transcript of what a blind visitor hears. The scanner lives in my private anti-lawsuit toolkit; the skill says how to run it.
 - **A reading table**: which bundled reference to open for the code at hand (logins, webhooks, Cloudflare Workers, multi-tenant data, AI agents and MCP, GitHub Actions, npm, redirects and caching, DNS), plus OWASP ASVS 5.0 for grading against an enterprise questionnaire.
 - **Vetting third-party skills** before installing them, with Sentry's skill scanner and a hidden-character check.
+- **Backup and recovery**: what to back up for each kind of service (code, Pages, databases, uploads, Shopify, DNS, secrets), testing a restore, and the first steps when something goes wrong.
 - **A deep audit** with Cloudflare's `security-audit` skill, last and only on request, since it runs several agents for 20 minutes or more.
 
 ## Bundled references
@@ -56,11 +79,12 @@ In [`skill/references/`](skill/references/), copied unchanged with their license
 ```bash
 ./pre-deploy-check.sh path/to/project --url https://my-site.example --report report.md
 ./enterprise-scan.sh path/to/project
+./zap-scan.sh https://my-site.example
 node enterprise-tests.mjs path/to/security-matrix.json
 bash tests/selftest.sh          # proves the gate blocks a broken project and passes a clean one
 ```
 
-Exit code `0` means nothing failed, so it can run on every push ([`ci/pre-deploy-check.yml`](ci/pre-deploy-check.yml)). Nothing here installs anything, signs in anywhere, or sends code off the machine; the live checks only read public pages and DNS.
+Exit code `0` means nothing failed, so it can run on every push ([`ci/pre-deploy-check.yml`](ci/pre-deploy-check.yml)). Nothing here installs anything, signs in anywhere, or sends code off the machine; the live checks only read public pages and DNS, and the ZAP passive scan only loads pages.
 
 ## Example
 

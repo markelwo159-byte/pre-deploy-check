@@ -118,6 +118,12 @@ All vetted 12/12 and listed with licenses in `references/SOURCES.md`. Read only 
 
 **What the scan script now also checks automatically** (step 1): GitHub Actions pinning and injection, packages with install scripts, fail-open defaults, Math.random tokens, secrets in git history (if gitleaks is installed), Pages `_headers`; and with `--url`: security headers, CSP strength, cookie flags, http→https, mixed content, exposed .git/.env/config/source maps, CORS, security.txt, email SPF/DMARC, and dangling subdomains. Shopify sites: header gaps are WARN (Shopify controls them).
 
+## 2e. Outside-in scan (OWASP ZAP) and backup/recovery
+
+- **ZAP** (installed on Mark's external drive; `brew install --cask zap` elsewhere): `~/Documents/pre-deploy-check/zap-scan.sh <url>` is a passive scan (crawls and inspects, no attacks) that is fine on a live site; add `--active` only for a local or staging copy (the script refuses other hosts). Or pass `--zap` to the main scan. High findings block.
+- **Semgrep** (`brew install semgrep`) runs inside the main scan automatically (OWASP Top 10, security-audit, JS/TS/Python, secrets packs, `--metrics=off`). ERROR findings block.
+- **Backup and recovery**: read `references/backup-and-recovery.md`. The scan warns on unpushed or uncommitted work, missing `.env.example`, and a data-storing project with no `RECOVERY.md`. Before a site with stored data goes live, write the recovery plan and test one restore.
+
 ## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 
 The `security-audit` skill (Cloudflare, MIT; installed at `~/.claude/skills/security-audit`, source clone at `~/src/security-audit-skill`) does a full multi-agent audit. It costs real tokens and time, so:
