@@ -1,11 +1,13 @@
 ---
 name: pre-deploy-check
-description: Run the pre-deploy security and test check on finished code before it goes live. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "ship-check", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
+description: Mark's one all-inclusive website security and test check, run on finished code before it goes live. Covers the automated scan (secrets, risky code, visitor privacy such as Google Fonts IP leaks, dependencies, tests, speed), the 12 common attacks on vibe-coded apps, and an optional deep Cloudflare security-audit. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "ship-check", "security scan", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
 ---
 
 # Pre-deploy security & test check
 
-A finished change is not done until it passes this check. The order matters: security scan, code checks, dependencies, unit and integration tests, end-to-end tests, speed test, then deploy.
+A finished change is not done until it passes this check. The order matters: security scan, code checks, visitor privacy, dependencies, unit and integration tests, end-to-end tests, speed test, the 12-attack pass, then (only with Mark's OK) the deep audit, then deploy.
+
+Mark's rule (12/12): this is the ONE security check for every site. New security lessons go into this file, not a new skill. Run the full check once, when the work is finished, not after every small change (the deep audit costs a lot of tokens).
 
 ## 1. Run the automated check
 
@@ -29,6 +31,28 @@ Go through every changed file and check each item. Report findings with file and
 - Third-party calls use HTTPS with certificate checks on, timeouts, and the least-privilege token.
 - Personal data (customer names, emails, addresses, payment info) never lands in logs, URLs or analytics.
 
+**Visitor privacy (legal, not just good manners)**
+- A visitor's IP address is personal data under GDPR. Any request the browser makes to another company's server (Google Fonts, font CDNs, script CDNs, analytics, map or video embeds, avatars, outside APIs called from the page) gives that company the visitor's IP. A German court fined a site for Google Fonts doing this (LG München, 3 O 17493/20, Jan 2022).
+- Fonts: always self-host the woff2 files with the site (licence file beside them). Never `fonts.googleapis.com` / `fonts.gstatic.com`, Typekit or Font Awesome kits. The scan FAILs on these.
+- Scripts and styles: bundle or self-host instead of CDNs. Analytics, pixels and embeds load only after the visitor agrees (and the consent banner defaults to "no").
+- Outside APIs the page calls directly (prices, weather, maps): route them through the site's own server or a Cloudflare Worker/Pages Function, so the visitor talks only to our domain.
+
+**The 12 attacks on vibe-coded apps (try each one; on local or a test copy only, never someone else's site)**
+1. **Type /admin**: every admin page and API checks the signed-in user's role on the server. Hidden links are not protection.
+2. **Change the ID in the URL** (`/account?id=1043` → 1044): every record lookup checks it belongs to the signed-in user (no IDOR).
+3. **API key in the browser**: open DevTools → Sources/Network; no secret key, service key or private token in client code. Only publishable keys.
+4. **Edit the price**: the server recalculates every price and total from its own data; never trusts a price, total or discount sent by the browser.
+5. **Order -1 items**: quantities, amounts and sizes are checked on the server: whole numbers, at least 1, sane maximum. Same for 0, 1.5, 999999.
+6. **Fake a payment**: an order is marked paid only from a verified payment-provider webhook (signature checked), never from a "success" redirect or a browser call.
+7. **Redeem it 100 times**: coupons, credits, gift cards and sign-up bonuses are one-time on the server, safe against 100 requests at once (database constraint or lock, idempotency key).
+8. **Admin at signup**: sign-up and profile updates ignore role, isAdmin, credit, plan or price fields sent by the browser (no mass assignment).
+9. **Guess the login code**: login, one-time codes and password reset have rate limits and lockouts; codes expire fast and are long enough.
+10. **Prompt-inject your AI**: model output is treated as untrusted; the model cannot reach secrets, other users' data or actions the user couldn't do; system instructions aren't the only guard.
+11. **Script in your username**: every user-typed value shown on a page is escaped (try `<img src=x onerror=alert(1)>` as a name); no raw innerHTML with outside data.
+12. **Upload a non-photo**: uploads are checked by content, not file name; size-capped; stored off the main domain or served with safe headers; never run or rendered as HTML/SVG.
+
+A static site with no server still gets this pass: mark each item "not applicable (no server)" or check it, and list which ones a real backend will need before going live.
+
 **Robustness**
 - Every network call has a timeout, a retry with backoff where it is safe, and a clear failure path.
 - Jobs that run on a schedule are idempotent: running twice does not double-charge, double-post or double-write.
@@ -44,6 +68,15 @@ Go through every changed file and check each item. Report findings with file and
 - End-to-end: an agent clicks every real user path (sign in, add to cart, pay, submit) in a real browser.
 - Performance: the main page or job finishes inside its budget. Five seconds at checkout is a failure.
 
-## 3. Report
+## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 
-Give a short verdict first: DEPLOY or DO NOT DEPLOY. Then the FAIL and WARN items with file:line and the fix. Save the report next to the project.
+The `security-audit` skill (Cloudflare, MIT; installed at `~/.claude/skills/security-audit`, source clone at `~/src/security-audit-skill`) does a full multi-agent audit. It costs real tokens and time, so:
+- Run it once, when everything is finished, never mid-build.
+- First run `node ~/.claude/skills/security-audit/advise.cjs --repo <project-dir>` (reads only, runs nothing) and show Mark the agent count and time. Start agents only after he says go.
+- Default: effort medium, one run, no dependency advisory lookups unless Mark agrees (they send package names out).
+- Its findings go into the report below, each confirmed before fixing.
+- Update it first: `cd ~/src/security-audit-skill && git pull && rm -rf ~/.claude/skills/security-audit && cp -rL skills/security-audit ~/.claude/skills/security-audit`. Read the diff of what changed before copying (vet rule).
+
+## 4. Report
+
+Give a short verdict first: DEPLOY or DO NOT DEPLOY. Then the FAIL and WARN items with file:line and the fix, the 12-attack table (pass / fixed / not applicable / needs a backend), and the deep-audit findings if it ran. Save the report next to the project.

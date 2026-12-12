@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pre-deploy-check: a security and test check to run on finished code before it is deployed.
-# Pipeline: secrets -> static -> dependencies -> unit/integration -> end-to-end -> performance -> deploy.
+# Pipeline: secrets -> static -> visitor privacy -> dependencies -> unit/integration -> end-to-end -> performance -> deploy.
 #
 # Usage:
 #   ./pre-deploy-check.sh <project-dir> [--url https://site.example] [--perf-max 2.0] [--report report.md]
@@ -123,6 +123,30 @@ if [ -s "$TMP/risky" ]; then
   record WARN risky-code "$(wc -l < "$TMP/risky" | tr -d ' ') risky pattern(s) to review (eval, innerHTML, shell=True, verify=False...): $(head -2 "$TMP/risky" | sed "s|$PROJECT/||" | cut -c1-100 | tr '\n' ';')"
 else
   record PASS risky-code "no eval/innerHTML/shell=True/verify=False patterns"
+fi
+
+# 2b. Visitor privacy -----------------------------------------------------------
+# Loading fonts, scripts or embeds from another company's server hands every visitor's IP address to that company.
+# A German court (LG Muenchen, 3 O 17493/20, Jan 2022) fined a site for Google Fonts doing exactly this. Self-host instead.
+FONT_HOSTS_RE='fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|p\.typekit\.net|kit\.fontawesome\.com|use\.fontawesome\.com'
+THIRD_PARTY_RE='cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|ajax\.googleapis\.com|cdn\.tailwindcss\.com|code\.jquery\.com|bootstrapcdn\.com|fonts\.bunny\.net|google-analytics\.com|googletagmanager\.com|connect\.facebook\.net|maps\.googleapis\.com|youtube\.com/embed|player\.vimeo\.com|gravatar\.com|recaptcha'
+if [ -s "$TMP/text_files" ]; then
+  grep -E '\.(html?|css|scss|js|mjs|cjs|jsx|ts|tsx|vue|svelte|astro|php|liquid|md)$' "$TMP/text_files" \
+    | grep -vE '/(tests?|__tests__|spec|node_modules|vendor)/|\.(test|spec)\.' > "$TMP/web_files" || true
+  if [ -s "$TMP/web_files" ]; then
+    tr '\n' '\0' < "$TMP/web_files" | xargs -0 grep -HEnoI "$FONT_HOSTS_RE" 2>/dev/null > "$TMP/fonthosts" || true
+    tr '\n' '\0' < "$TMP/web_files" | xargs -0 grep -HEnoI "$THIRD_PARTY_RE" 2>/dev/null > "$TMP/thirdparty" || true
+  fi
+fi
+if [ -s "$TMP/fonthosts" ]; then
+  record FAIL font-privacy "$(wc -l < "$TMP/fonthosts" | tr -d ' ') font request(s) to Google/Adobe/Font Awesome leak visitor IPs; self-host the font files: $(head -3 "$TMP/fonthosts" | sed "s|$PROJECT/||" | tr '\n' ';')"
+else
+  record PASS font-privacy "no hosted-font requests (Google Fonts, Typekit, Font Awesome)"
+fi
+if [ -s "$TMP/thirdparty" ]; then
+  record WARN third-party-requests "$(wc -l < "$TMP/thirdparty" | tr -d ' ') request(s) to outside servers that see visitor IPs (CDNs, analytics, embeds); self-host or load only after consent: $(cut -d: -f3 "$TMP/thirdparty" | sort | uniq -c | sort -rn | head -5 | awk '{print $2"("$1")"}' | tr '\n' ' ')"
+else
+  record PASS third-party-requests "no CDN, analytics or embed requests found"
 fi
 
 # 3. Dependencies ------------------------------------------------------------
