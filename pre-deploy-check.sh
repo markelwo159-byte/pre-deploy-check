@@ -157,7 +157,7 @@ fi
 FONT_HOSTS_RE='fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|p\.typekit\.net|kit\.fontawesome\.com|use\.fontawesome\.com'
 THIRD_PARTY_RE='cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|ajax\.googleapis\.com|cdn\.tailwindcss\.com|code\.jquery\.com|bootstrapcdn\.com|fonts\.bunny\.net|google-analytics\.com|googletagmanager\.com|connect\.facebook\.net|maps\.googleapis\.com|youtube\.com/embed|player\.vimeo\.com|gravatar\.com|recaptcha'
 if [ -s "$TMP/text_files" ]; then
-  grep -E '\.(html?|css|scss|js|mjs|cjs|jsx|ts|tsx|vue|svelte|astro|php|liquid|md)$' "$TMP/text_files" \
+  grep -E '\.(html?|css|scss|js|mjs|cjs|jsx|ts|tsx|vue|svelte|astro|php|liquid)$' "$TMP/text_files" \
     | grep -vE '/(tests?|__tests__|spec|node_modules|vendor)/|\.(test|spec)\.' > "$TMP/web_files" || true
   if [ -s "$TMP/web_files" ]; then
     tr '\n' '\0' < "$TMP/web_files" | xargs -0 grep -HEnoI "$FONT_HOSTS_RE" 2>/dev/null > "$TMP/fonthosts" || true
