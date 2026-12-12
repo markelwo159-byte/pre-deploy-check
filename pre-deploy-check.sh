@@ -235,6 +235,16 @@ for t in "$PROJECT"/tests/*.sh; do
     record FAIL unit-tests "$(basename "$t"): $(tail -1 "$TMP/shtest")"
   fi
 done
+# Node's built-in test runner: tests/**/*.test.{mjs,js,cjs} (no npm script needed)
+NODE_TESTS=$(find "$PROJECT/tests" "$PROJECT/test" -type f \( -name '*.test.mjs' -o -name '*.test.js' -o -name '*.test.cjs' \) -not -path '*/node_modules/*' 2>/dev/null)
+if [ -n "$NODE_TESTS" ] && have node && [ "$ran_tests" = 0 ]; then
+  ran_tests=1
+  if (cd "$PROJECT" && printf '%s\n' "$NODE_TESTS" | tr '\n' '\0' | xargs -0 node --test >"$TMP/nodetest" 2>&1); then
+    record PASS unit-tests "node --test: $(grep -oE '(tests|pass|fail) [0-9]+' "$TMP/nodetest" | tail -3 | tr '\n' ' ')"
+  else
+    record FAIL unit-tests "node --test: $(grep -oE '(tests|pass|fail) [0-9]+' "$TMP/nodetest" | tail -3 | tr '\n' ' ')"
+  fi
+fi
 [ "$ran_tests" = 0 ] && record WARN unit-tests "no test suite found: every piece should have tests before it is deployed"
 
 # 5. End-to-end ---------------------------------------------------------------
@@ -256,6 +266,16 @@ elif ls "$PROJECT"/tests/e2e/*.sh >/dev/null 2>&1; then
       record PASS e2e "$(basename "$t"): $(tail -1 "$TMP/e2e")"
     else
       record FAIL e2e "$(basename "$t"): $(tail -1 "$TMP/e2e")"
+    fi
+  done
+elif have node && [ -n "$(find "$PROJECT/tests" -maxdepth 2 \( -path '*/e2e/*.mjs' -o -name 'browser*.mjs' -o -name 'e2e*.mjs' \) 2>/dev/null | head -1)" ]; then
+  # plain Node scripts that drive a real browser (e.g. over the DevTools protocol); each must exit 0
+  for t in "$PROJECT"/tests/e2e/*.mjs "$PROJECT"/tests/browser*.mjs "$PROJECT"/tests/e2e*.mjs; do
+    [ -f "$t" ] || continue
+    if (cd "$PROJECT" && timeout 900 node "$t" >"$TMP/e2e" 2>&1); then
+      record PASS e2e "$(basename "$t"): $(grep -iE 'passed|ok' "$TMP/e2e" | tail -1 | cut -c1-80)"
+    else
+      record FAIL e2e "$(basename "$t"): $(grep -iE 'FAIL|passed|error' "$TMP/e2e" | tail -2 | tr '\n' ' ' | cut -c1-140)"
     fi
   done
 elif [ -d "$PROJECT/tests/e2e" ] && have python3 && python3 -c "import pytest" 2>/dev/null; then
