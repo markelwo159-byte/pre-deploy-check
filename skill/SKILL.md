@@ -74,6 +74,16 @@ A static site with no server still gets this pass: mark each item "not applicabl
 - End-to-end: an agent clicks every real user path (sign in, add to cart, pay, submit) in a real browser.
 - Performance: the main page or job finishes inside its budget. Five seconds at checkout is a failure.
 
+## 2b. Accessibility (ADA): every website, every time
+
+Run the anti-lawsuit ADA scan on any site with a page people use (store, portfolio, portal, demo). Make a profile with the site's URL and its main pages (copy `~/Documents/anti-lawsuit-storefront/profiles/example.json`), then:
+
+```bash
+python3 ~/Documents/anti-lawsuit-storefront/audit/a11y_scan.py <profile.json>          # full: desktop, tablet, phone
+python3 ~/Documents/anti-lawsuit-storefront/audit/a11y_scan.py <profile.json> --quick  # while building
+```
+WCAG 2.2 AA via axe-core, reflow, text spacing, full keyboard walk, pop-ups, blind users (spoken names, landmarks, a saved transcript of what a screen reader says) and read aloud (language, sale prices, reading order). Every FAIL blocks the deploy. Read one screen-reader transcript out loud before saying a site is done. Read-only: it never orders or submits.
+
 ## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 
 The `security-audit` skill (Cloudflare, MIT; installed at `~/.claude/skills/security-audit`, source clone at `~/src/security-audit-skill`) does a full multi-agent audit. It costs real tokens and time, so:
