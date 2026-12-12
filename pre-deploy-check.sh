@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pre-deploy-check: a security and test check to run on finished code before it is deployed.
-# Pipeline: secrets -> static -> visitor privacy -> dependencies -> unit/integration -> end-to-end -> performance -> deploy.
+# Pipeline: secrets -> static -> visitor privacy -> dependencies -> tests -> code/CI hardening -> speed -> live hardening (headers, cookies, exposed files, CORS, email SPF/DMARC, subdomain takeover) -> unit/integration -> end-to-end -> performance -> deploy.
 #
 # Usage:
 #   ./pre-deploy-check.sh <project-dir> [--url https://site.example] [--perf-max 2.0] [--report report.md]
@@ -242,6 +242,49 @@ else
   record WARN e2e "no end-to-end tests: have an agent click every real user path (sign in, add, pay, etc.)"
 fi
 
+# 6b. Code and CI hardening -----------------------------------------------------
+# GitHub Actions: third-party actions pinned to a full commit SHA; no pull_request_target; no ${{ github.event.* }} inside run:
+if [ -d "$PROJECT/.github/workflows" ]; then
+  unpinned=$(grep -rhnE '^\s*-?\s*uses:\s*[^./][^@]+@' "$PROJECT/.github/workflows" 2>/dev/null | grep -vE '@[0-9a-f]{40}\b' | grep -vE 'uses:\s*actions/' | head -3)
+  if [ -n "$unpinned" ]; then record WARN gha-pinning "third-party actions not pinned to a commit SHA: $(echo "$unpinned" | sed 's/^ *//' | cut -c1-80 | tr '\n' ';')"; else record PASS gha-pinning "third-party actions pinned (or none)"; fi
+  if grep -rqE 'pull_request_target' "$PROJECT/.github/workflows"; then record WARN gha-triggers "pull_request_target used: outside pull requests can run with your secrets (see references/sentry-gha-security-review)"; fi
+  inj=$(grep -rnE 'run:.*\$\{\{\s*github\.event\.' "$PROJECT/.github/workflows" | head -2)
+  [ -n "$inj" ] && record FAIL gha-injection "untrusted github.event text inside a run: step (shell injection): $(echo "$inj" | sed "s|$PROJECT/||" | cut -c1-100 | tr '\n' ';')"
+  if have zizmor; then
+    zizmor --offline --no-progress "$PROJECT/.github/workflows" > "$TMP/zizmor" 2>&1; zc=$?
+    [ $zc -ne 0 ] && record WARN zizmor "$(grep -cE '^(error|warning)' "$TMP/zizmor") finding(s): run zizmor --offline .github/workflows" || record PASS zizmor "no workflow findings"
+  fi
+fi
+# npm packages that run install scripts (where supply-chain attacks hide)
+if [ -f "$PROJECT/package-lock.json" ] && have node; then
+  inst=$(node -e 'const l=require(process.argv[1]);const p=l.packages||{};console.log(Object.entries(p).filter(([k,v])=>k&&v.hasInstallScript).map(([k])=>k.replace(/^.*node_modules\//,"")).join(" "))' "$PROJECT/package-lock.json" 2>/dev/null)
+  [ -n "$inst" ] && record WARN install-scripts "packages that run code on install: $(echo $inst | cut -c1-140) (check each is expected)"
+fi
+# Fail-open defaults: fallback secrets and checks that default to "off"
+if [ -s "$TMP/text_files" ]; then
+  grep -E '\.(py|js|ts|mjs|cjs|jsx|tsx)$' "$TMP/text_files" | grep -vE '/(tests?|vendor)/|\.test\.' | tr '\n' '\0' \
+    | xargs -0 grep -EnI "(\|\||\?\?) *['\"](dev|secret|changeme|password|test|default|supersecret)['\"]|getenv\([^)]*, *['\"](false|0|off|disabled)['\"]|verify *= *False|rejectUnauthorized: *false|NODE_TLS_REJECT_UNAUTHORIZED" 2>/dev/null > "$TMP/failopen" || true
+  [ -s "$TMP/failopen" ] && record WARN insecure-defaults "fallback secrets or checks that default to off: $(head -2 "$TMP/failopen" | sed "s|$PROJECT/||" | cut -c1-100 | tr '\n' ';') (see references/trailofbits-insecure-defaults)"
+fi
+# Tokens made with Math.random (guessable)
+if [ -s "$TMP/text_files" ]; then
+  mr=$(grep -E '\.(js|ts|mjs|cjs|jsx|tsx)$' "$TMP/text_files" | grep -vE '/(tests?|vendor)/' | tr '\n' '\0' | xargs -0 grep -EnI "(token|secret|code|otp|nonce|session|key|password)[A-Za-z_]* *[:=][^;]{0,40}Math\.random" 2>/dev/null | head -2)
+  [ -n "$mr" ] && record FAIL weak-random "security token made with Math.random (use crypto.getRandomValues / randomUUID): $(echo "$mr" | sed "s|$PROJECT/||" | cut -c1-100 | tr '\n' ';')"
+fi
+# Secrets anywhere in git history (not just today's files)
+if git -C "$PROJECT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if have gitleaks; then
+    gitleaks git "$PROJECT" --redact --no-banner --exit-code 3 > "$TMP/gitleaks" 2>&1; gc=$?
+    if [ $gc -eq 3 ]; then record FAIL git-history-secrets "$(grep -c 'Finding' "$TMP/gitleaks") secret(s) in git history: rotate them, then rewrite history"; else record PASS git-history-secrets "gitleaks: no secrets in git history"; fi
+  else
+    record SKIP git-history-secrets "gitleaks not installed (brew install gitleaks) - only current files were scanned"
+  fi
+fi
+# Cloudflare Pages: a _headers file that sets the security headers
+if grep -qE 'pages (deploy|project)|wrangler.*pages' "$PROJECT"/*.sh "$PROJECT"/package.json "$PROJECT"/wrangler.* 2>/dev/null || [ -d "$PROJECT/functions" ]; then
+  if [ ! -f "$PROJECT/_headers" ] && [ ! -f "$PROJECT/public/_headers" ]; then record WARN pages-headers "Cloudflare Pages site with no _headers file: security headers (CSP, HSTS, frame-ancestors) aren't set"; fi
+fi
+
 # 6. Performance ----------------------------------------------------------------
 if [ -n "$URL" ]; then
   if have curl; then
@@ -264,6 +307,74 @@ if [ -n "$URL" ]; then
   fi
 else
   record SKIP perf "no --url given"
+fi
+
+# 7. Live site hardening (with --url) ---------------------------------------------------
+if [ -n "$URL" ] && have curl; then
+  HOST=$(printf '%s' "$URL" | sed -E 's#^[a-z]+://##; s#[/:?].*$##')
+  curl -sS -I -L --max-time 20 "$URL" -o "$TMP/h_all" 2>/dev/null || true
+  awk 'BEGIN{RS="\r?\n\r?\n"} {last=$0} END{print last}' "$TMP/h_all" | tr -d '\r' > "$TMP/h"
+  hdr() { grep -i "^$1:" "$TMP/h" | head -1 | cut -d: -f2- | sed 's/^ *//'; }
+  SHOPIFY=""; grep -qiE '^(x-shopid|x-shopify|powered-by: *shopify)' "$TMP/h" && SHOPIFY=1
+  lvl() { [ -n "$SHOPIFY" ] && echo WARN || echo "$1"; }   # Shopify sets most headers itself: report, don't block
+  missing=""
+  [ -z "$(hdr strict-transport-security)" ] && missing="$missing HSTS"
+  [ -z "$(hdr x-content-type-options)" ] && missing="$missing X-Content-Type-Options"
+  [ -z "$(hdr referrer-policy)" ] && missing="$missing Referrer-Policy"
+  CSP="$(hdr content-security-policy)"
+  [ -z "$CSP" ] && missing="$missing Content-Security-Policy"
+  if [ -z "$(hdr x-frame-options)" ] && ! printf '%s' "$CSP" | grep -qi 'frame-ancestors'; then missing="$missing frame-ancestors/X-Frame-Options(clickjacking)"; fi
+  if [ -n "$missing" ]; then record "$(lvl FAIL)" security-headers "missing:$missing${SHOPIFY:+ (Shopify controls these; note for the record)}"; else record PASS security-headers "HSTS, CSP, nosniff, Referrer-Policy and framing rules set"; fi
+  if [ -n "$CSP" ] && printf '%s' "$CSP" | grep -qE "unsafe-eval|script-src[^;]*\*[ ;]|script-src[^;]*unsafe-inline"; then record WARN csp-strength "CSP allows unsafe-inline/unsafe-eval or * scripts (references/owasp-cheatsheets/Content_Security_Policy_Cheat_Sheet.md)"; fi
+  srv="$(hdr server) $(hdr x-powered-by)"; printf '%s' "$srv" | grep -qE '[0-9]+\.[0-9]+' && record WARN server-version "server software version shown in headers: $srv"
+  # cookies
+  bad_cookies=$(grep -i '^set-cookie:' "$TMP/h" | grep -viE 'secure.*samesite|samesite.*secure' | sed -E 's/^[Ss]et-[Cc]ookie: *([^=]+)=.*/\1/' | head -5 | tr '\n' ' ')
+  [ -n "$bad_cookies" ] && record WARN cookie-flags "cookies without Secure or SameSite: $bad_cookies"
+  # http -> https
+  hcode=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 15 "http://$HOST/" 2>/dev/null)
+  case "$hcode" in 30[1278]\ https://*) record PASS https-redirect "http redirects to https";; *) record FAIL https-redirect "http://$HOST/ answered '$hcode' instead of redirecting to https";; esac
+  # mixed content
+  mixed=$(curl -s --max-time 20 "$URL" | grep -Eo '(src|href|action)="http://[^"]+' | grep -vE 'http://(www\.)?w3\.org|schema\.org' | head -3)
+  [ -n "$mixed" ] && record FAIL mixed-content "page loads http:// resources on https: $(echo "$mixed" | tr '\n' ' ' | cut -c1-140)"
+  # files that must never be public
+  exposed=""
+  for f in /.git/HEAD /.git/config /.env /.env.local /.DS_Store /wrangler.toml /wrangler.jsonc /package.json /.npmrc /config.json /backup.zip /db.sqlite; do
+    c=$(curl -s -o "$TMP/ex" -w '%{http_code}' --max-time 10 "${URL%/}$f")
+    if [ "$c" = "200" ] && ! grep -qiE '<html|<!doctype' "$TMP/ex"; then exposed="$exposed $f"; fi
+  done
+  maps=$(curl -s --max-time 20 "$URL" | grep -Eo 'src="[^"]+\.js[^"]*"' | head -3 | sed -E 's/src="([^"?]+).*/\1/')
+  for m in $maps; do mu="$m"; case "$m" in http*) ;; /*) mu="${URL%/}$m";; *) mu="${URL%/}/$m";; esac
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$mu.map")" = "200" ] && exposed="$exposed $m.map"; done
+  [ -n "$exposed" ] && record FAIL exposed-files "publicly downloadable:$exposed" || record PASS exposed-files "no .git, .env, config or source-map files exposed"
+  # CORS: a random site must not be allowed to read responses with the visitor's cookies
+  cors=$(curl -s -I -H 'Origin: https://evil.example' --max-time 15 "$URL" | tr -d '\r')
+  if printf '%s' "$cors" | grep -qi '^access-control-allow-origin: *https://evil.example' && printf '%s' "$cors" | grep -qi '^access-control-allow-credentials: *true'; then
+    record FAIL cors "any website can read responses with the visitor's cookies (Origin echoed + credentials)"
+  elif printf '%s' "$cors" | grep -qi '^access-control-allow-origin: *https://evil.example'; then record WARN cors "Origin is echoed back: check nothing private is served this way"; fi
+  # security.txt (how researchers report problems)
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${URL%/}/.well-known/security.txt")" = "200" ] || record WARN security-txt "no /.well-known/security.txt (how to report a security problem; references/owasp-cheatsheets/Vulnerability_Disclosure_Cheat_Sheet.md)"
+  # email domain: SPF and DMARC stop others sending "order" emails as you
+  DOMAIN=$(printf '%s' "$HOST" | sed -E 's/^www\.//')
+  if have dig && ! printf '%s' "$DOMAIN" | grep -qE '\.(pages\.dev|workers\.dev|github\.io|myshopify\.com|netlify\.app|vercel\.app)$|^localhost|^[0-9.]+$'; then
+    spf=$(dig +short TXT "$DOMAIN" | tr -d '"' | grep -i 'v=spf1')
+    dmarc=$(dig +short TXT "_dmarc.$DOMAIN" | tr -d '"' | grep -i 'v=DMARC1')
+    if [ -z "$spf" ]; then record FAIL email-spf "$DOMAIN has no SPF record: anyone can send mail as you"
+    elif printf '%s' "$spf" | grep -q '+all'; then record FAIL email-spf "SPF ends in +all (allows everyone)"
+    else record PASS email-spf "SPF set"; fi
+    if [ -z "$dmarc" ]; then record FAIL email-dmarc "$DOMAIN has no DMARC record: spoofed emails get delivered"
+    elif printf '%s' "$dmarc" | grep -qi 'p=none'; then record WARN email-dmarc "DMARC is p=none (monitor only); move to quarantine or reject once reports look clean"
+    else record PASS email-dmarc "DMARC enforced ($(printf '%s' "$dmarc" | grep -oi 'p=[a-z]*'))"; fi
+    # dangling DNS: common subdomains pointing at hosting that no longer exists (references/subdomain-takeover)
+    dang=""
+    for sub in www shop store blog app portal staging dev demo mail; do
+      cn=$(dig +short CNAME "$sub.$DOMAIN" | head -1); [ -z "$cn" ] && continue
+      if printf '%s' "$cn" | grep -qE '(pages\.dev|github\.io|herokuapp\.com|netlify\.app|vercel\.app|azurewebsites\.net|cloudfront\.net|s3[.-][a-z0-9-]*\.?amazonaws\.com|myshopify\.com|surge\.sh|fly\.dev)\.?$'; then
+        [ -z "$(dig +short "${cn%.}" | head -1)" ] && dang="$dang $sub->$cn"
+        c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$sub.$DOMAIN/"); [ "$c" = "404" ] && dang="$dang $sub->$cn(404)"
+      fi
+    done
+    [ -n "$dang" ] && record FAIL subdomain-takeover "subdomains pointing at hosting that may be gone (someone could claim it):$dang" || record PASS subdomain-takeover "no dangling CNAMEs on common subdomains"
+  fi
 fi
 
 # Report --------------------------------------------------------------------------

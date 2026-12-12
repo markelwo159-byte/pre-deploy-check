@@ -71,3 +71,11 @@ Security review kills deals over three things that can't be added later: granula
 - `enterprise-scan.sh <project-dir>`: reads the code for unprotected data-changing routes, roles or tenant ids taken from the request, missing or editable audit logs, and missing row-level security. Read-only.
 - `enterprise-tests.mjs <matrix.json>`: proves it against a running local or staging copy: every route as every role, every route with another tenant's ids, privilege fields in requests ignored, audit entries written and impossible to delete. Refuses production domains.
 - `tests/enterprise/`: a deliberately insecure sample app and a correct one, plus a mock server, used to check both tools (bad: 14 fails caught; good: 0).
+
+## Live site hardening (with --url) and code/CI hardening
+
+Security headers and CSP strength, cookie flags, http to https, mixed content, exposed .git/.env/config/source maps, CORS, security.txt, email SPF and DMARC, dangling subdomains (takeover). In the code: GitHub Actions pinning and injection, npm install scripts, fail-open defaults, Math.random tokens, secrets in git history (gitleaks, if installed), Cloudflare Pages `_headers`.
+
+## Bundled references
+
+`skill/references/`: OWASP cheat sheets (34), OWASP ASVS 5.0, Sentry security-review / GHA review / skill scanner, Trail of Bits insecure defaults, can-i-take-over-xyz, Cloudflare Workers best practices, paranoid, vibe-security, owasp-security. Sources and licenses in `skill/references/SOURCES.md`.

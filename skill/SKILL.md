@@ -1,6 +1,6 @@
 ---
 name: pre-deploy-check
-description: Mark's one all-inclusive website security and test check, run on finished code before it goes live. Covers the automated scan (secrets, risky code, visitor privacy such as Google Fonts IP leaks, dependencies, tests, speed), the 12 common attacks on vibe-coded apps, ADA, enterprise readiness (RBAC, immutable audit logs, tenant isolation), and an optional deep Cloudflare security-audit. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "enterprise ready", "security review", "ship-check", "security scan", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
+description: Mark's one all-inclusive website security and test check, run on finished code before it goes live. Covers the automated scan (secrets, risky code, visitor privacy such as Google Fonts IP leaks, dependencies, tests, speed), the 12 common attacks on vibe-coded apps, ADA, enterprise readiness (RBAC, immutable audit logs, tenant isolation), live hardening (headers, cookies, exposed files, CORS, email SPF/DMARC, subdomain takeover), CI/supply chain, OWASP cheat sheets and ASVS 5.0, and an optional deep Cloudflare security-audit. Use when the user says a project, feature or script is done, asks to "pre-deploy check", "enterprise ready", "security review", "ship-check", "security scan", "run security checks", "check before deploy", or wants a security and robustness review of finished code.
 ---
 
 # Pre-deploy security & test check
@@ -93,6 +93,30 @@ Security review kills deals over three things that can't be added later: **granu
 node ~/Documents/pre-deploy-check/enterprise-tests.mjs <matrix.json>  # proves it on a RUNNING local/staging copy: every route x every role, other tenant's ids, privilege fields ignored, audit entries written and undeletable
 ```
 The matrix file lives in the app's repo (template at the top of enterprise-tests.mjs; worked example in `tests/enterprise/matrix.json`). The test tool refuses production domains. For a demo or prototype, list what the real version must have so it's built in from day one (the casting portal is one: its real version serves many casting houses).
+
+## 2d. Deeper references: read the one that fits what the code does
+
+All vetted 12/12 and listed with licenses in `references/SOURCES.md`. Read only the part you need.
+
+| The code has... | Read |
+|---|---|
+| Logins, sessions, cookies, MFA, password reset | `owasp-cheatsheets/Session_Management…`, `Multifactor_Authentication…`, `Credential_Stuffing_Prevention…`, `Cookie_Theft_Mitigation…` |
+| Pages / headers / CSP / framing | `owasp-cheatsheets/HTTP_Headers…`, `Content_Security_Policy…`, `Clickjacking_Defense…` |
+| Cloudflare Pages Functions or Workers | `cloudflare-workers-best-practices/` (timing-safe compares, crypto.randomUUID, secrets), `owasp-cheatsheets/Serverless_FaaS_Security…` |
+| Webhooks or payments (Shopify, Stripe) | `owasp-cheatsheets/Webhook_Security…` (HMAC + replay), `Third_Party_Payment_Gateway_Integration…` |
+| Many customers in one app | `enterprise-readiness.md`, `owasp-cheatsheets/Multi_Tenant_Security…` |
+| AI features, agents, MCP, RAG | `owasp-cheatsheets/AI_Agent_Security…`, `MCP_Security…`, `RAG_Security…`, `Secure_Coding_with_AI…` |
+| GitHub Actions / CI | `sentry-gha-security-review/GUIDE.md`, `owasp-cheatsheets/GitHub_Actions_Security…` |
+| npm packages, supply chain | `owasp-cheatsheets/NPM_Security…`, `Software_Supply_Chain_Security…`, `Dependency_Graph_SBOM…`, `Third_Party_Javascript_Management…` |
+| Fallback values, feature flags, "if missing then allow" | `trailofbits-insecure-defaults/` (fail-open defaults) |
+| Fetching URLs the user gives, redirects, caching, CORS, WebSockets, prototype pollution | `owasp-cheatsheets/Server_Side_Request_Forgery…`, `Unvalidated_Redirects…`, `Web_Cache_Security…`, `CORS_Security…`, `WebSocket_Security…`, `Prototype_Pollution_Prevention…`, `DOM_Clobbering_Prevention…`; broad pass: `sentry-security-review/GUIDE.md` |
+| Domains and DNS | `subdomain-takeover/can-i-take-over-xyz.md` (own domains only) |
+| Bots, coupon or sign-up abuse | `owasp-cheatsheets/Bot_Management_and_Anti-Automation…` |
+| Enterprise security questionnaire | `asvs5/` (OWASP ASVS 5.0: grade L1 for any site, L2 for anything with customer accounts or money, L3 for high-value targets; the CSV lists every requirement) |
+
+**Vetting a third-party skill before installing it** (Mark's vet rule): `python3 -I ~/.claude/skills/pre-deploy-check/references/sentry-skill-scanner/scripts/scan_skill.py <skill-dir>` plus the hidden-Unicode check, then read it.
+
+**What the scan script now also checks automatically** (step 1): GitHub Actions pinning and injection, packages with install scripts, fail-open defaults, Math.random tokens, secrets in git history (if gitleaks is installed), Pages `_headers`; and with `--url`: security headers, CSP strength, cookie flags, http→https, mixed content, exposed .git/.env/config/source maps, CORS, security.txt, email SPF/DMARC, and dangling subdomains. Shopify sites: header gaps are WARN (Shopify controls them).
 
 ## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 
