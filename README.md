@@ -63,3 +63,11 @@ DO NOT DEPLOY: fix every FAIL first
 `tests/selftest.sh` builds a broken project and a clean one and confirms the check blocks the first and passes the second.
 
 Built with Claude Code by [Mark Elwood](https://markelwo159-byte.github.io/ai-portfolio/).
+
+## Enterprise readiness (before pitching to a business customer)
+
+Security review kills deals over three things that can't be added later: granular role-based access control, immutable audit logs, and tenant data isolation enforced by the database.
+
+- `enterprise-scan.sh <project-dir>`: reads the code for unprotected data-changing routes, roles or tenant ids taken from the request, missing or editable audit logs, and missing row-level security. Read-only.
+- `enterprise-tests.mjs <matrix.json>`: proves it against a running local or staging copy: every route as every role, every route with another tenant's ids, privilege fields in requests ignored, audit entries written and impossible to delete. Refuses production domains.
+- `tests/enterprise/`: a deliberately insecure sample app and a correct one, plus a mock server, used to check both tools (bad: 14 fails caught; good: 0).

@@ -86,7 +86,13 @@ WCAG 2.2 AA via axe-core, reflow, text spacing, full keyboard walk, pop-ups, bli
 
 ## 2c. Enterprise readiness: before pitching to any business customer
 
-Security review kills deals over three things that can't be added later: **granular role-based access control**, **immutable SOC 2 grade audit logs**, and **tenant data isolation in the infrastructure** (not just app logic). Read `references/enterprise-readiness.md` and grade each one PASS / PARTIAL / MISSING with where it's enforced. For a demo or prototype, list what the real version must have so it's built in from day one (the casting portal is one: its real version serves many casting houses).
+Security review kills deals over three things that can't be added later: **granular role-based access control**, **immutable SOC 2 grade audit logs**, and **tenant data isolation in the infrastructure** (not just app logic). Read `references/enterprise-readiness.md`, then run both tools and grade each one PASS / PARTIAL / MISSING with where it's enforced:
+
+```bash
+~/Documents/pre-deploy-check/enterprise-scan.sh <project-dir>        # reads the code: unprotected write routes, role/tenant taken from the request, no audit log, audit rows that can be changed, no row-level security
+node ~/Documents/pre-deploy-check/enterprise-tests.mjs <matrix.json>  # proves it on a RUNNING local/staging copy: every route x every role, other tenant's ids, privilege fields ignored, audit entries written and undeletable
+```
+The matrix file lives in the app's repo (template at the top of enterprise-tests.mjs; worked example in `tests/enterprise/matrix.json`). The test tool refuses production domains. For a demo or prototype, list what the real version must have so it's built in from day one (the casting portal is one: its real version serves many casting houses).
 
 ## 3. Deep audit (Cloudflare security-audit skill): last, and only with Mark's OK
 

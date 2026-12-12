@@ -1,0 +1,15 @@
+{
+  "base": "http://127.0.0.1:${PORT}",
+  "users": { "ownerA": { "tenant": "A", "role": "owner", "auth": "Bearer tA" }, "staffA": { "tenant": "A", "role": "staff", "auth": "Bearer tS" },
+             "ownerB": { "tenant": "B", "role": "owner", "auth": "Bearer tB" }, "anon": { "tenant": null, "role": "none", "auth": "" } },
+  "records": { "A": { "order": "ord_a1" }, "B": { "order": "ord_b1" } },
+  "routes": [
+    { "method": "GET", "path": "/api/orders/{A.order}", "allow": ["ownerA", "staffA"] },
+    { "method": "PATCH", "path": "/api/orders/{A.order}", "allow": ["ownerA", "staffA"], "body": { "stage": 2 } },
+    { "method": "PUT", "path": "/api/settings/prices", "allow": ["ownerA", "ownerB"], "body": { "gold": 1 } }
+  ],
+  "massAssign": [ { "as": "staffA", "method": "PATCH", "path": "/api/me", "body": { "role": "owner" }, "check": { "method": "GET", "path": "/api/me", "mustNotContain": ["\"owner\""] } } ],
+  "audit": { "as": "ownerA", "do": { "method": "PUT", "path": "/api/settings/prices", "body": { "gold": 2 } },
+             "list": { "method": "GET", "path": "/api/audit", "mustContain": ["settings.prices", "uA"] },
+             "tamper": [ { "method": "DELETE", "path": "/api/audit/{latest}" } ] }
+}
