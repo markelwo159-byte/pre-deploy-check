@@ -84,6 +84,8 @@ python3 ~/Documents/anti-lawsuit-storefront/audit/a11y_scan.py <profile.json> --
 ```
 WCAG 2.2 AA via axe-core, reflow, text spacing, full keyboard walk, pop-ups, blind users (spoken names, landmarks, a saved transcript of what a screen reader says) and read aloud (language, sale prices, reading order). Every FAIL blocks the deploy. Read one screen-reader transcript out loud before saying a site is done. Read-only: it never orders or submits.
 
+Every site with customers needs an accessibility statement in the footer: check it with `references/accessibility-statement.md` (fetch the cited W3C, ABA and ada.gov sources, compare, run the legal check: no "fully compliant" claim, a real phone/email, honest limits). No stock template: the statement is written from what's true for that business, and the owner confirms every promise before publishing.
+
 ## 2c. Enterprise readiness: before pitching to any business customer
 
 Security review kills deals over three things that can't be added later: **granular role-based access control**, **immutable SOC 2 grade audit logs**, and **tenant data isolation in the infrastructure** (not just app logic). Read `references/enterprise-readiness.md`, then run both tools and grade each one PASS / PARTIAL / MISSING with where it's enforced:
