@@ -70,7 +70,7 @@ echo "pre-deploy check: $PROJECT"
 echo "------------------------------------------------------------"
 
 # 1. Secrets ---------------------------------------------------------------
-SECRET_RE='(AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|shpat_[a-f0-9]{32}|(api[_-]?key|secret|token|password)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9/+_=-]{16,}["'"'"'])'
+SECRET_RE='(AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|shpat_[a-f0-9]{32}|[sr]k_live_[A-Za-z0-9]{20,}|SK[0-9a-f]{32}|(api[_-]?key|secret|token|password)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9/+_=-]{16,}["'"'"'])'
 if [ -s "$TMP/text_files" ]; then
   tr '\n' '\0' < "$TMP/text_files" | xargs -0 grep -EnI "$SECRET_RE" 2>/dev/null \
     | grep -viE 'example|placeholder|your[_-]?key|xxxx|<redacted>|pre-deploy-check\.sh' > "$TMP/secrets" || true
@@ -80,6 +80,34 @@ if [ -s "$TMP/secrets" ]; then
 else
   record PASS secrets "no keys, tokens or private keys found in $(wc -l < "$TMP/text_files" | tr -d ' ') files"
 fi
+
+# 1b. Built output: the files visitors' browsers download. The scan above skips dist/build, and a key
+# baked into the bundle (VITE_*, NEXT_PUBLIC_*, REACT_APP_*) is public to anyone. (Reddit case 12/2026:
+# OpenAI/Stripe keys in the bundle, bots hit /.env 212 times in 2 weeks.) Build first so this is current.
+BUILT=""
+for d in dist build out public assets .next/static .output/public _site; do [ -d "$PROJECT/$d" ] && BUILT="$BUILT $PROJECT/$d"; done
+if [ -n "$BUILT" ]; then
+  # shellcheck disable=SC2086
+  grep -rEnoI "$SECRET_RE" $BUILT 2>/dev/null | grep -viE 'example|placeholder|your[_-]?key|xxxx' > "$TMP/built_secrets" || true
+  grep -rEloI '(VITE|NEXT_PUBLIC|REACT_APP|PUBLIC)_[A-Z0-9_]*(SECRET|PRIVATE|PASSWORD|TOKEN|SK|OPENAI|STRIPE_SECRET|SERVICE_ROLE)' "$PROJECT" --include='*.js' --include='*.ts' --include='*.jsx' --include='*.tsx' --include='*.mjs' --include='.env*' 2>/dev/null | grep -v node_modules > "$TMP/public_env" || true
+  if [ -s "$TMP/built_secrets" ]; then
+    record FAIL built-secrets "key(s) inside the files browsers download: $(head -3 "$TMP/built_secrets" | sed "s|$PROJECT/||" | cut -c1-90 | tr '\n' ';') - rotate the key, move the call to a server function"
+  elif [ -s "$TMP/public_env" ]; then
+    record FAIL built-secrets "a secret is named as a public build variable (VITE_/NEXT_PUBLIC_/REACT_APP_) in: $(head -3 "$TMP/public_env" | sed "s|$PROJECT/||" | tr '\n' ' ') - those get baked into the page"
+  else
+    record PASS built-secrets "no keys in built output ($(echo $BUILT | sed "s|$PROJECT/||g"))"
+  fi
+fi
+
+# 1c. Paid API keys need a hard spending cap at the provider (a leaked key with no cap = an open bill).
+# This can't be read from code, so it is a reminder to confirm in each provider's dashboard.
+PAID=""
+grep -rqiE 'openai|OPENAI_API_KEY' "$PROJECT" --include='*.js' --include='*.ts' --include='*.py' --include='*.mjs' --exclude-dir=node_modules 2>/dev/null && PAID="$PAID OpenAI"
+grep -rqiE 'anthropic|ANTHROPIC_API_KEY' "$PROJECT" --include='*.js' --include='*.ts' --include='*.py' --include='*.mjs' --exclude-dir=node_modules 2>/dev/null && PAID="$PAID Anthropic"
+grep -rqiE 'stripe' "$PROJECT" --include='*.js' --include='*.ts' --include='*.py' --include='*.mjs' --exclude-dir=node_modules 2>/dev/null && PAID="$PAID Stripe"
+grep -rqiE 'twilio' "$PROJECT" --include='*.js' --include='*.ts' --include='*.py' --include='*.mjs' --exclude-dir=node_modules 2>/dev/null && PAID="$PAID Twilio"
+grep -rqiE 'generativelanguage|GEMINI_API_KEY|replicate|elevenlabs' "$PROJECT" --include='*.js' --include='*.ts' --include='*.py' --include='*.mjs' --exclude-dir=node_modules 2>/dev/null && PAID="$PAID Gemini/Replicate/ElevenLabs"
+[ -n "$PAID" ] && record WARN spend-caps "uses paid APIs:$PAID - confirm each key has a hard spending cap or usage alert at the provider (OpenAI/Anthropic: monthly limit; Twilio: usage trigger; Stripe: restricted key), and that keys live only server-side"
 
 ENV_TRACKED=""
 if git -C "$PROJECT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -414,6 +442,12 @@ if [ -n "$URL" ] && have curl; then
   maps=$(curl -s --max-time 20 "$URL" | grep -Eo 'src="[^"]+\.js[^"]*"' | head -3 | sed -E 's/src="([^"?]+).*/\1/')
   for m in $maps; do mu="$m"; case "$m" in http*) ;; /*) mu="${URL%/}$m";; *) mu="${URL%/}/$m";; esac
     [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$mu.map")" = "200" ] && exposed="$exposed $m.map"; done
+  # keys in what the live site actually serves (page + its scripts)
+  curl -s --max-time 20 "$URL" > "$TMP/live_page"
+  for j in $(grep -Eo 'src="[^"]+\.js[^"]*"' "$TMP/live_page" | head -15 | sed -E 's/src="([^"]+)"/\1/'); do ju="$j"; case "$j" in http*) ;; //*) ju="https:$j";; /*) ju="${URL%/}$j";; *) ju="${URL%/}/$j";; esac
+    curl -s --max-time 15 "$ju" >> "$TMP/live_page"; done
+  live_keys=$(grep -EoI "$SECRET_RE" "$TMP/live_page" | grep -viE 'example|placeholder|xxxx' | cut -c1-12 | sort -u | head -3 | tr '\n' ' ')
+  [ -n "$live_keys" ] && record FAIL live-secrets "the live site serves key(s) starting: $live_keys- rotate now" || record PASS live-secrets "no keys in the live page or its scripts"
   [ -n "$exposed" ] && record FAIL exposed-files "publicly downloadable:$exposed" || record PASS exposed-files "no .git, .env, config or source-map files exposed"
   # CORS: a random site must not be allowed to read responses with the visitor's cookies
   cors=$(curl -s -I -H 'Origin: https://evil.example' --max-time 15 "$URL" | tr -d '\r')
